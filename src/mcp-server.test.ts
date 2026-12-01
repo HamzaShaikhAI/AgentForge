@@ -289,4 +289,38 @@ describe('AgentForgeMcpServer (Antigravity MCP Integration)', () => {
     const content = (res?.result as { content: Array<{ type: string; text: string }> }).content;
     expect(content[0].text).toContain('not found or server is not connected');
   });
+
+  it('returns real MCP image content block alongside compact JSON metadata for screenshots', async () => {
+    const { PlaywrightAdapter } = await import('./adapters/playwright.js');
+    const mockPlaywright = new PlaywrightAdapter({ mockMode: true });
+    (server as any).stepExecutor.registerCustomExecutor('playwright', {
+      execute: (action: string, inputs: Record<string, unknown>) => mockPlaywright.execute(action, inputs),
+    });
+
+    const res = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 14,
+      method: 'tools/call',
+      params: {
+        name: 'agentforge_run_action',
+        arguments: {
+          bridge: 'playwright',
+          action: 'screenshot',
+          inputs: {},
+        },
+      },
+    });
+
+    const content = (res?.result as {
+      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+    }).content;
+
+    expect(content).toHaveLength(2);
+    expect(content[0].type).toBe('text');
+    expect(content[0].text).toContain('[attached as MCP image]');
+    expect(content[1].type).toBe('image');
+    expect(content[1].mimeType).toBe('image/png');
+    expect(typeof content[1].data).toBe('string');
+    expect(content[1].data!.length).toBeGreaterThan(20);
+  });
 });

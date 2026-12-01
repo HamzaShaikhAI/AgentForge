@@ -13,6 +13,7 @@ import { BaseIntegrationAdapter, AdapterHealthResult, AdapterActionDefinition } 
 import { redactObject, sanitizeErrorString } from '../auth/redact.js';
 import { CredentialStore } from '../auth/types.js';
 import { getDefaultCredentialStore } from '../auth/credential-store.js';
+import { XOAuthService } from '../auth/x-oauth.js';
 
 export const X_API_BASE_URL = 'https://api.twitter.com';
 export const X_UPLOAD_BASE_URL = 'https://upload.twitter.com';
@@ -61,6 +62,7 @@ export class XAdapter extends BaseIntegrationAdapter {
   private maxRetries: number;
   private retryDelayMs: number;
   private store: CredentialStore;
+  private xOAuthService?: XOAuthService;
 
   constructor(options: XAdapterOptions = {}) {
     super();
@@ -887,13 +889,23 @@ export class XAdapter extends BaseIntegrationAdapter {
     const envToken = (process.env.X_ACCESS_TOKEN || process.env.TWITTER_ACCESS_TOKEN)?.trim();
     if (envToken) return envToken;
 
-    const creds = await this.store.load('x');
-    if (creds && creds.accessToken) {
-      const isExpired = creds.expiresAt ? creds.expiresAt < Date.now() : false;
-      if (!isExpired) return creds.accessToken;
+    if (!this.xOAuthService) {
+      this.xOAuthService = new XOAuthService({
+        credentialStore: this.store,
+        fetchFn: this.customFetchFn,
+      });
     }
 
-    return null;
+    try {
+      return await this.xOAuthService.getValidAccessToken();
+    } catch {
+      const creds = await this.store.load('x');
+      if (creds && creds.accessToken) {
+        const isExpired = creds.expiresAt ? creds.expiresAt < Date.now() : false;
+        if (!isExpired) return creds.accessToken;
+      }
+      return null;
+    }
   }
 
   private async requireAccessToken(): Promise<string> {

@@ -16,6 +16,7 @@ import { Context7Adapter } from './context7.js';
 import { SupabaseAdapter } from './supabase.js';
 import { ExaAdapter } from './exa.js';
 import { RedditAdapter } from './reddit.js';
+import { DesktopControlAdapter } from './desktop-control.js';
 import {
   DockerAdapter,
   GitHubApiAdapter,
@@ -65,6 +66,7 @@ export * from './context7.js';
 export * from './supabase.js';
 export * from './exa.js';
 export * from './reddit.js';
+export * from './desktop-control.js';
 export * from './developer-adapters.js';
 export * from './cloud-adapters.js';
 export * from './communication-adapters.js';
@@ -100,6 +102,7 @@ export function createBuiltinAdapters(): BaseIntegrationAdapter[] {
     new SupabaseAdapter(),
     new ExaAdapter(),
     new RedditAdapter(),
+    new DesktopControlAdapter(),
     new PostgresAdapter(),
     new RedisAdapter(),
     new MongoDbAdapter(),

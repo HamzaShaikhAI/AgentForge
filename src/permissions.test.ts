@@ -148,4 +148,23 @@ describe('PermissionManager', () => {
     expect(PermissionManager.compareLevel('destructive', 'read')).toBeGreaterThan(0);
     expect(PermissionManager.compareLevel('publish', 'publish')).toBe(0);
   });
+
+  it('matches pipe-separated rule actions cleanly for approval reasons', () => {
+    const pipedBridge: BridgeManifest = {
+      ...mockBridge,
+      capabilities: [
+        ...mockBridge.capabilities,
+        { action: 'shutdown-host', description: 'Shutdown', permissionLevel: 'destructive', sideEffects: true },
+        { action: 'restart-host', description: 'Restart', permissionLevel: 'destructive', sideEffects: true },
+      ],
+      permissions: [
+        { actions: 'shutdown-host|restart-host', level: 'destructive', requiresApproval: true, approvalReason: 'Power action blocked until confirmed' },
+      ],
+    };
+
+    const res = pm.checkPermission(pipedBridge, 'shutdown-host');
+    expect(res.allowed).toBe(false);
+    expect(res.requiresApproval).toBe(true);
+    expect(res.reason).toBe('Power action blocked until confirmed');
+  });
 });

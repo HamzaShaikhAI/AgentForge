@@ -8,6 +8,7 @@ import { StandardStepExecutor, YouTubeExecutor } from './executors/index.js';
 import { GoogleOAuthService } from './auth/google-oauth.js';
 import { McpManager } from './mcp/mcp-manager.js';
 import { IntegrationCatalog } from './catalog.js';
+import { registerAdaptersWithExecutor } from './adapters/index.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const BRIDGES_DIR = join(ROOT, 'bridges');
@@ -56,6 +57,7 @@ export class AgentForgeMcpServer {
       mcpManager: this.mcpManager,
       youtubeExecutor: new YouTubeExecutor({ googleOAuth: this.googleOAuth }),
     });
+    registerAdaptersWithExecutor(this.stepExecutor);
     this.catalog = new IntegrationCatalog(this.registry, this.mcpManager, this.gitExecutor, this.googleOAuth);
   }
 
@@ -206,12 +208,7 @@ export class AgentForgeMcpServer {
             jsonrpc: '2.0',
             id,
             result: {
-              content: [
-                {
-                  type: 'text',
-                  text: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult, null, 2),
-                },
-              ],
+              content: this.formatToolContent(toolResult),
               isError: false,
             },
           };
@@ -239,6 +236,42 @@ export class AgentForgeMcpServer {
         },
       };
     }
+  }
+
+  private formatToolContent(toolResult: unknown): Array<{ type: string; text?: string; data?: string; mimeType?: string }> {
+    if (toolResult && typeof toolResult === 'object') {
+      const top = toolResult as Record<string, unknown>;
+      const nested = top.output && typeof top.output === 'object' ? (top.output as Record<string, unknown>) : null;
+      const imageCarrier =
+        nested && typeof nested.base64 === 'string'
+          ? nested
+          : typeof top.base64 === 'string'
+          ? top
+          : null;
+
+      if (imageCarrier && typeof imageCarrier.base64 === 'string') {
+        const rawB64 = imageCarrier.base64;
+        if (rawB64.length > 0 && !rawB64.includes('[truncated]')) {
+          const fmt = String(imageCarrier.format || 'png').toLowerCase();
+          const mimeType = fmt === 'jpg' || fmt === 'jpeg' ? 'image/jpeg' : 'image/png';
+          const sanitized =
+            imageCarrier === nested
+              ? { ...top, output: { ...nested, base64: '[attached as MCP image]' } }
+              : { ...top, base64: '[attached as MCP image]' };
+          return [
+            { type: 'text', text: JSON.stringify(sanitized, null, 2) },
+            { type: 'image', data: rawB64, mimeType },
+          ];
+        }
+      }
+    }
+
+    return [
+      {
+        type: 'text',
+        text: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult, null, 2),
+      },
+    ];
   }
 
   private async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {

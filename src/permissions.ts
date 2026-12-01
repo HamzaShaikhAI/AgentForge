@@ -177,14 +177,19 @@ export class PermissionManager {
     rules: PermissionRule[],
     action: string,
   ): PermissionRule | undefined {
-    // Find the most specific matching rule
+    // Find the first rule matching wildcard '*' or pipe-separated patterns like 'act1|act2'
     return rules.find(rule => {
       if (rule.actions === '*') return true;
-      // Simple glob: support '*' as wildcard
-      const pattern = rule.actions
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '.*');
-      return new RegExp(`^${pattern}$`).test(action);
+      const parts = rule.actions
+        .split('|')
+        .map(p => p.trim())
+        .filter(Boolean);
+      return parts.some(part => {
+        const pattern = part
+          .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+          .replace(/\*/g, '.*');
+        return new RegExp(`^${pattern}$`).test(action);
+      });
     });
   }
 }

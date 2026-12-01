@@ -18,6 +18,8 @@ import { XOAuthService } from '../auth/x-oauth.js';
 import { maskEmail } from '../auth/redact.js';
 import { getAgentForgeDataDir } from '../auth/credential-store.js';
 import { GoogleFlowAdapter } from '../adapters/google-flow.js';
+import { getDefaultAccountManager } from '../auth/account-manager.js';
+import { DesktopControlAdapter } from '../adapters/desktop-control.js';
 
 export async function runCli(args: string[] = process.argv.slice(2)): Promise<number> {
   const [subcommand, ...rest] = args;
@@ -35,6 +37,14 @@ export async function runCli(args: string[] = process.argv.slice(2)): Promise<nu
     return handleFlowCommand(rest);
   }
 
+  if (subcommand === 'accounts') {
+    return handleAccountsCommand(rest);
+  }
+
+  if (subcommand === 'desktop') {
+    return handleDesktopCommand(rest);
+  }
+
   console.error(`Unknown command: "${subcommand}". Run "agentforge --help" for available commands.`);
   return 1;
 }
@@ -46,6 +56,10 @@ async function handleAuthCommand(args: string[]): Promise<number> {
   if (!action || action === 'help' || action === '--help') {
     printAuthHelp();
     return 0;
+  }
+
+  if (action === 'accounts') {
+    return handleAccountsCommand([target, ...extra].filter(Boolean));
   }
 
   if (action === 'status') {
@@ -814,6 +828,307 @@ USAGE:
 `);
 }
 
+async function handleAccountsCommand(args: string[]): Promise<number> {
+  const [action, ...rest] = args;
+  const accountManager = getDefaultAccountManager();
+
+  if (!action || action === 'list' || action === '--help' || action === 'help') {
+    if (action === '--help' || action === 'help') {
+      console.log(`
+AgentForge Multi-Account Manager CLI
+
+USAGE:
+  agentforge accounts list [provider]                 List connected accounts across all or specific provider
+  agentforge accounts switch <provider> <accountId>   Switch active default account for a provider
+  agentforge accounts label <provider> <accountId> <label> Rename or label an account
+  agentforge accounts remove <provider> <accountId>   Remove an account and erase credentials
+`);
+      return 0;
+    }
+
+    const provider = rest[0];
+    const accounts = await accountManager.listAccounts(provider);
+    console.log('\n======================================================');
+    console.log('         AgentForge Multi-Account Manager             ');
+    console.log('======================================================\n');
+    if (accounts.length === 0) {
+      console.log(provider ? `No accounts connected for provider "${provider}".` : 'No accounts connected.');
+      return 0;
+    }
+    for (const acc of accounts) {
+      const defMarker = acc.isDefault ? ' [ACTIVE DEFAULT]' : '';
+      console.log(`• Provider:   ${acc.provider.toUpperCase()}`);
+      console.log(`  Account ID: ${acc.accountId}${defMarker}`);
+      console.log(`  Label:      ${acc.label}`);
+      if (acc.userEmail) console.log(`  Email:      ${acc.userEmail}`);
+      if (acc.userId) console.log(`  User ID:    ${acc.userId}`);
+      console.log(`  Connected:  ${acc.connectedAt}`);
+      console.log(`  StorageKey: ${acc.storageKey}\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'switch') {
+    const [provider, accountId] = rest;
+    if (!provider || !accountId) {
+      console.error('Usage: agentforge accounts switch <provider> <accountId>');
+      return 1;
+    }
+    const ok = await accountManager.setDefaultAccount(provider, accountId);
+    if (ok) {
+      console.log(`[SUCCESS] Switched active default ${provider} account to "${accountId}".`);
+      return 0;
+    } else {
+      console.error(`[ERROR] Account "${accountId}" not found for provider "${provider}".`);
+      return 1;
+    }
+  }
+
+  if (action === 'label') {
+    const [provider, accountId, ...labelParts] = rest;
+    const newLabel = labelParts.join(' ').trim();
+    if (!provider || !accountId || !newLabel) {
+      console.error('Usage: agentforge accounts label <provider> <accountId> <newLabel>');
+      return 1;
+    }
+    const ok = await accountManager.renameAccount(provider, accountId, newLabel);
+    if (ok) {
+      console.log(`[SUCCESS] Updated label for ${provider} account "${accountId}" to "${newLabel}".`);
+      return 0;
+    } else {
+      console.error(`[ERROR] Account "${accountId}" not found for provider "${provider}".`);
+      return 1;
+    }
+  }
+
+  if (action === 'remove') {
+    const [provider, accountId] = rest;
+    if (!provider || !accountId) {
+      console.error('Usage: agentforge accounts remove <provider> <accountId>');
+      return 1;
+    }
+    const ok = await accountManager.removeAccount(provider, accountId);
+    if (ok) {
+      console.log(`[SUCCESS] Removed ${provider} account "${accountId}" and erased credentials.`);
+      return 0;
+    } else {
+      console.error(`[ERROR] Account "${accountId}" not found for provider "${provider}".`);
+      return 1;
+    }
+  }
+
+  console.error(`Unknown accounts action: "${action}". Run "agentforge accounts --help".`);
+  return 1;
+}
+
+async function handleDesktopCommand(args: string[]): Promise<number> {
+  const [action, ...rest] = args;
+  const desktopAdapter = new DesktopControlAdapter();
+
+  if (!action || action === 'help' || action === '--help') {
+    console.log(`
+AgentForge Desktop & Computer Control CLI
+
+USAGE:
+  agentforge desktop info                         Get primary screen size and cursor position
+  agentforge desktop screenshot [--save <path>]    Capture high-resolution PNG screenshot
+  agentforge desktop move <x> <y>                 Move cursor to target coordinates
+  agentforge desktop click [<x> <y>] [--button <left|right|middle>] [--count <1|2>]
+  agentforge desktop type "<text>" [--enter]      Type text into active window
+  agentforge desktop press <key> [--ctrl] [--alt] [--shift] [--win] [--hold <ms>]
+  agentforge desktop shortcut <combo>             Execute keyboard shortcut (e.g. ctrl+c, alt+tab)
+  agentforge desktop windows                      List active top-level desktop windows
+  agentforge desktop processes [--filter <name>]  List running desktop applications and games
+  agentforge desktop launch <target> [args...]    Launch an application, game, or URI (steam://...)
+  agentforge desktop open-url <url> [--browser chrome|edge|default] [--port <cdpPort>]
+  agentforge desktop window <focus|minimize|maximize|restore> "<title>"
+  agentforge desktop overlay <show|update|hide|status> [message]
+  agentforge desktop power <lock|sleep|hibernate|restart|shutdown|cancel-shutdown> --confirm [--delay <sec>]
+`);
+    return 0;
+  }
+
+  if (action === 'info' || action === 'screen') {
+    const res = (await desktopAdapter.execute('get-screen-size', {})) as any;
+    console.log('\n======================================================');
+    console.log('         AgentForge Desktop Display & Cursor          ');
+    console.log('======================================================\n');
+    console.log(`Resolution:    ${res.screen.width} x ${res.screen.height}`);
+    console.log(`Virtual Desk:  ${res.screen.virtualWidth} x ${res.screen.virtualHeight}`);
+    console.log(`Cursor Pos:    X: ${res.cursor.x}, Y: ${res.cursor.y}`);
+    if (res.activeWindow) {
+      console.log(`Active Window: "${res.activeWindow.title}" (PID: ${res.activeWindow.processId})\n`);
+    }
+    return 0;
+  }
+
+  if (action === 'screenshot') {
+    const saveIdx = rest.indexOf('--save');
+    const savePath = saveIdx >= 0 ? rest[saveIdx + 1] : undefined;
+    console.log('[Desktop] Capturing screen...');
+    const res = (await desktopAdapter.execute('take-screenshot', { savePath })) as any;
+    console.log(`[SUCCESS] Screenshot captured: ${res.width}x${res.height}`);
+    if (res.savedPath) {
+      console.log(`Saved to: ${res.savedPath}`);
+    }
+    return 0;
+  }
+
+  if (action === 'move') {
+    const [xStr, yStr] = rest;
+    if (!xStr || !yStr) {
+      console.error('Usage: agentforge desktop move <x> <y>');
+      return 1;
+    }
+    const res = (await desktopAdapter.execute('mouse-move', { x: Number(xStr), y: Number(yStr) })) as any;
+    console.log(`[SUCCESS] Moved cursor to (${res.current.x}, ${res.current.y})`);
+    return 0;
+  }
+
+  if (action === 'click') {
+    const [xStr, yStr] = rest;
+    const btnIdx = rest.indexOf('--button');
+    const button = btnIdx >= 0 ? rest[btnIdx + 1] : 'left';
+    const countIdx = rest.indexOf('--count');
+    const clickCount = countIdx >= 0 ? Number(rest[countIdx + 1]) : 1;
+    const x = xStr && !xStr.startsWith('--') ? Number(xStr) : undefined;
+    const y = yStr && !yStr.startsWith('--') ? Number(yStr) : undefined;
+    await desktopAdapter.execute('mouse-click', { x, y, button, clickCount });
+    console.log(`[SUCCESS] Mouse clicked (${button}, count: ${clickCount})`);
+    return 0;
+  }
+
+  if (action === 'type') {
+    const text = rest.filter(r => !r.startsWith('--')).join(' ');
+    const enterAfter = rest.includes('--enter');
+    if (!text) {
+      console.error('Usage: agentforge desktop type "<text>" [--enter]');
+      return 1;
+    }
+    const res = (await desktopAdapter.execute('keyboard-type', { text, enterAfter })) as any;
+    console.log(`[SUCCESS] Typed ${res.charactersTyped} characters into active window.`);
+    return 0;
+  }
+
+  if (action === 'shortcut') {
+    const combo = rest[0];
+    if (!combo) {
+      console.error('Usage: agentforge desktop shortcut <combo> (e.g. ctrl+c)');
+      return 1;
+    }
+    await desktopAdapter.execute('keyboard-shortcut', { shortcut: combo });
+    console.log(`[SUCCESS] Executed shortcut: ${combo}`);
+    return 0;
+  }
+
+  if (action === 'windows') {
+    const res = (await desktopAdapter.execute('list-windows', {})) as any;
+    console.log(`\nActive Desktop Windows (${res.count ?? res.windows?.length ?? 0}):`);
+    if (res.warning) {
+      console.warn(`[WARN] ${res.warning}`);
+    }
+    for (const w of res.windows || []) {
+      console.log(`• "${w.title}" [HWND: ${w.hwnd}, Bounds: ${w.bounds.width}x${w.bounds.height} at (${w.bounds.x}, ${w.bounds.y})]`);
+    }
+    return 0;
+  }
+
+  if (action === 'processes') {
+    const fIdx = rest.indexOf('--filter');
+    const filter = fIdx >= 0 ? rest[fIdx + 1] : undefined;
+    const res = (await desktopAdapter.execute('list-processes', { filter })) as any;
+    console.log(`\nRunning Processes (${res.count || 0}):`);
+    for (const p of res.processes || []) {
+      console.log(`• ${p.name} (PID: ${p.pid}, Memory: ${p.memory || 'n/a'})`);
+    }
+    return 0;
+  }
+
+  if (action === 'launch') {
+    const target = rest[0];
+    if (!target) {
+      console.error('Usage: agentforge desktop launch <target> [args...]');
+      return 1;
+    }
+    const res = (await desktopAdapter.execute('launch-app', { target, args: rest.slice(1) })) as any;
+    console.log(`[SUCCESS] Launched ${res.launched}${res.pid ? ` (PID: ${res.pid})` : ''}`);
+    return 0;
+  }
+
+  if (action === 'open-url') {
+    const url = rest[0];
+    if (!url) {
+      console.error('Usage: agentforge desktop open-url <url> [--browser chrome|edge|default] [--port <cdpPort>]');
+      return 1;
+    }
+    const bIdx = rest.indexOf('--browser');
+    const browser = bIdx >= 0 ? rest[bIdx + 1] : 'default';
+    const pIdx = rest.indexOf('--port');
+    const remoteDebuggingPort = pIdx >= 0 ? Number(rest[pIdx + 1]) : undefined;
+    const res = (await desktopAdapter.execute('open-url', {
+      url,
+      browser,
+      remoteDebuggingPort,
+      newWindow: rest.includes('--new-window'),
+    })) as any;
+    console.log(`[SUCCESS] Opened ${res.url} in ${res.browser}`);
+    return 0;
+  }
+
+  if (action === 'window') {
+    const [operation, ...titleParts] = rest;
+    const title = titleParts.join(' ');
+    if (!operation || !title) {
+      console.error('Usage: agentforge desktop window <focus|minimize|maximize|restore> "<title>"');
+      return 1;
+    }
+    const res = (await desktopAdapter.execute('window-control', { operation, title })) as any;
+    console.log(`[SUCCESS] Window "${res.title}" -> ${res.operation}`);
+    return 0;
+  }
+
+  if (action === 'overlay') {
+    const sub = rest[0] || 'status';
+    const message = rest.slice(1).join(' ');
+    if (sub === 'show' || sub === 'update') {
+      await desktopAdapter.execute(`overlay-${sub}`, {
+        phase: sub === 'show' ? 'READY' : 'THINKING',
+        detail: message || 'AgentForge desktop control active',
+      });
+      console.log(`[SUCCESS] Overlay ${sub}: ${message || 'active'}`);
+      return 0;
+    }
+    if (sub === 'hide') {
+      await desktopAdapter.execute('overlay-hide', {});
+      console.log('[SUCCESS] Overlay hidden');
+      return 0;
+    }
+    const status = (await desktopAdapter.execute('overlay-status', {})) as any;
+    console.log(JSON.stringify(status, null, 2));
+    return 0;
+  }
+
+  if (action === 'power') {
+    const operation = rest[0];
+    if (!operation) {
+      console.error('Usage: agentforge desktop power <lock|sleep|hibernate|restart|shutdown|cancel-shutdown> --confirm [--delay <sec>]');
+      return 1;
+    }
+    if (!rest.includes('--confirm') && operation !== 'cancel-shutdown') {
+      console.error(`[BLOCKED] Destructive power operation "${operation}" requires --confirm.`);
+      return 1;
+    }
+    const dIdx = rest.indexOf('--delay');
+    const delaySeconds = dIdx >= 0 ? Number(rest[dIdx + 1]) : 0;
+    const res = (await desktopAdapter.execute('power-action', { operation, delaySeconds })) as any;
+    console.log(`[SUCCESS] Power action executed: ${res.operation}`);
+    return 0;
+  }
+
+  console.error(`Unknown desktop action: "${action}". Run "agentforge desktop help".`);
+  return 1;
+}
+
 function printGeneralHelp() {
   console.log(`
 AgentForge — Extensible Capability Harness for Antigravity
@@ -822,11 +1137,15 @@ USAGE:
   agentforge <command> [options]
 
 COMMANDS:
-  auth <action>   Manage authentication and OAuth connections
-  flow <action>   Google Flow video generation & credit wallet
-  help            Show this help text
+  auth <action>       Manage authentication and OAuth connections
+  accounts <action>   Multi-account management (list, switch, label, remove)
+  desktop <action>    Desktop screen capture, mouse, keyboard & window control
+  flow <action>       Google Flow video generation & credit wallet
+  help                Show this help text
 
 RUN:
+  agentforge accounts list     to inspect all connected multi-accounts
+  agentforge desktop info      to inspect active screen and cursor
   agentforge flow video "..."  to generate a video immediately
   agentforge flow credits      to view available credits
   agentforge auth --help       for authentication commands

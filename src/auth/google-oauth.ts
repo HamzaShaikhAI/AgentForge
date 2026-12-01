@@ -72,6 +72,22 @@ export class GoogleOAuthService {
   private clientConfigOverride?: GoogleClientConfig;
   private port: number;
   private isAuthenticating = false;
+  private activeCleanup: (() => void) | null = null;
+
+  cancelActiveAuth(): boolean {
+    if (this.activeCleanup) {
+      try {
+        this.activeCleanup();
+      } catch {
+        // Ignore close errors
+      }
+      this.activeCleanup = null;
+      this.isAuthenticating = false;
+      return true;
+    }
+    this.isAuthenticating = false;
+    return false;
+  }
 
   constructor(options: GoogleOAuthOptions = {}) {
     this.store = options.credentialStore || getDefaultCredentialStore();
@@ -254,7 +270,7 @@ export class GoogleOAuthService {
   async openBrowser(url: string): Promise<boolean> {
     try {
       if (process.platform === 'win32') {
-        spawn('cmd.exe', ['/c', 'start', '', url.replace(/&/g, '^&')], { windowsHide: true });
+        spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' });
         return true;
       } else if (process.platform === 'darwin') {
         spawn('open', [url]);
@@ -275,6 +291,7 @@ export class GoogleOAuthService {
     scopes?: string[];
     onPromptUrl?: (url: string) => void;
     timeoutMs?: number;
+    resetActive?: boolean;
   } = {}): Promise<StoredCredentials> {
     const config = await this.getClientConfig();
     if (!config) {
@@ -294,7 +311,12 @@ export class GoogleOAuthService {
     }
 
     if (this.isAuthenticating) {
-      throw new Error('Authentication is already in progress. Please complete or cancel the active sign-in flow.');
+      if (options.resetActive) {
+        this.cancelActiveAuth();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      } else {
+        throw new Error('Authentication is already in progress. Please complete or cancel the active sign-in flow.');
+      }
     }
     this.isAuthenticating = true;
 
@@ -310,12 +332,18 @@ export class GoogleOAuthService {
 
       const cleanup = () => {
         this.isAuthenticating = false;
+        this.activeCleanup = null;
         if (timer) clearTimeout(timer);
         if (server) {
-          server.close();
+          try {
+            server.close();
+          } catch {
+            // ignore
+          }
           server = null;
         }
       };
+      this.activeCleanup = cleanup;
 
       server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
         try {

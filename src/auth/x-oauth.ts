@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import {
   CredentialStore,
   StoredCredentials,
+  OAuthTokens,
 } from './types.js';
 import { getDefaultCredentialStore, getAgentForgeDataDir } from './credential-store.js';
 import { timingSafeStringEqual, sanitizeErrorString } from './redact.js';
@@ -63,6 +64,7 @@ export interface XOAuthOptions {
   clientConfig?: XClientConfig;
   customPort?: number;
   redirectUri?: string;
+  fetchFn?: typeof fetch;
 }
 
 export class XOAuthService {
@@ -70,6 +72,7 @@ export class XOAuthService {
   private clientConfigOverride?: XClientConfig;
   private port: number;
   private redirectUriOverride?: string;
+  private customFetchFn?: typeof fetch;
   private isAuthenticating = false;
   private activeCleanup: (() => void) | null = null;
 
@@ -96,6 +99,7 @@ export class XOAuthService {
       this.clientConfigOverride = options.clientConfig;
       this.port = options.customPort || DEFAULT_X_PORT;
       this.redirectUriOverride = options.redirectUri;
+      this.customFetchFn = options.fetchFn;
     }
   }
 
@@ -577,7 +581,8 @@ export class XOAuthService {
       headers['Authorization'] = `Basic ${basic}`;
     }
 
-    const response = await fetch(X_TOKEN_URL, {
+    const fetchImpl = this.customFetchFn || fetch;
+    const response = await fetchImpl(X_TOKEN_URL, {
       method: 'POST',
       headers,
       body: bodyParams.toString(),
@@ -623,7 +628,8 @@ export class XOAuthService {
     profile_image_url?: string;
   }> {
     const url = `${X_USERINFO_URL}?user.fields=profile_image_url,description,public_metrics,verified`;
-    const response = await fetch(url, {
+    const fetchImpl = this.customFetchFn || fetch;
+    const response = await fetchImpl(url, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -648,6 +654,116 @@ export class XOAuthService {
     }
 
     return body.data;
+  }
+
+  /**
+   * Refresh an expired access token using the stored refresh token.
+   * X OAuth 2.0 rotates refresh tokens upon each refresh.
+   */
+  async refreshAccessToken(refreshToken: string, config?: XClientConfig): Promise<OAuthTokens> {
+    const resolvedConfig = config || (await this.getClientConfig());
+    if (!resolvedConfig || !resolvedConfig.clientId) {
+      throw new Error('X OAuth Client ID is required to refresh access token');
+    }
+
+    const bodyParams = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: resolvedConfig.clientId,
+    });
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+
+    if (resolvedConfig.clientSecret) {
+      const basic = Buffer.from(`${resolvedConfig.clientId}:${resolvedConfig.clientSecret}`).toString('base64');
+      headers['Authorization'] = `Basic ${basic}`;
+    }
+
+    const fetchImpl = this.customFetchFn || fetch;
+    const response = await fetchImpl(X_TOKEN_URL, {
+      method: 'POST',
+      headers,
+      body: bodyParams.toString(),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      let errorMsg = `X token refresh failed (${response.status}): ${errText}`;
+      if (errText.includes('invalid_grant') || errText.includes('revoked')) {
+        errorMsg = 'X refresh token has expired or been revoked. Please reconnect your X account.';
+      }
+      const safeMsg = sanitizeErrorString(errorMsg, [resolvedConfig.clientSecret, refreshToken]);
+      throw new Error(safeMsg);
+    }
+
+    const data = (await response.json()) as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
+
+    if (!data.access_token) {
+      throw new Error('X token refresh response missing access_token.');
+    }
+
+    const expiresAt = data.expires_in ? Date.now() + data.expires_in * 1000 : undefined;
+    const scopes = data.scope ? data.scope.split(' ') : [];
+
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || refreshToken,
+      expiresAt,
+      scopes,
+      tokenType: 'bearer',
+    };
+  }
+
+  /**
+   * Obtain a valid access token for API requests, refreshing automatically if necessary.
+   */
+  async getValidAccessToken(): Promise<string> {
+    // 1. In-memory / environment variable override
+    const envToken = (process.env.X_ACCESS_TOKEN || process.env.TWITTER_ACCESS_TOKEN)?.trim();
+    if (envToken) {
+      return envToken;
+    }
+
+    // 2. Load stored credentials from vault
+    const creds = await this.store.load('x');
+    if (!creds || !creds.accessToken) {
+      throw new Error('Authentication required: No X account connected. Run interactive login or configure credentials.');
+    }
+
+    // 3. Check expiration (refresh 60 seconds before actual expiry to avoid race conditions)
+    const isExpired = creds.expiresAt ? Date.now() >= creds.expiresAt - 60000 : false;
+    if (!isExpired) {
+      return creds.accessToken;
+    }
+
+    // 4. Token expired — attempt automatic refresh using stored refresh token
+    if (!creds.refreshToken) {
+      throw new Error('X access token expired and no refresh token is available. Please reconnect your X account.');
+    }
+
+    const config = await this.getClientConfig();
+    if (!config || !config.clientId) {
+      throw new Error('X client configuration missing. Cannot refresh token.');
+    }
+
+    const refreshed = await this.refreshAccessToken(creds.refreshToken, config);
+    const updatedCreds: StoredCredentials = {
+      ...creds,
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+      expiresAt: refreshed.expiresAt,
+      scopes: refreshed.scopes.length > 0 ? refreshed.scopes : creds.scopes,
+    };
+
+    await this.store.save('x', updatedCreds);
+    return refreshed.accessToken;
   }
 
   /**
@@ -699,26 +815,38 @@ export class XOAuthService {
       };
     }
 
+    const hasRefreshToken = Boolean(creds.refreshToken);
     const isExpired = creds.expiresAt ? creds.expiresAt < Date.now() : false;
     const accountName = (creds.extraData?.name as string) || (creds.extraData?.username as string) || creds.userId || 'X Member';
     const username = (creds.extraData?.username as string) || creds.userId || null;
 
+    let note: string;
+    let status: 'connected' | 'expired' | 'configured' | 'unconfigured';
+    if (!isExpired) {
+      status = 'connected';
+      note = `Connected to X as @${username || accountName}.`;
+    } else if (hasRefreshToken) {
+      status = 'connected';
+      note = 'Access token expired; will auto-refresh on next request using stored refresh token.';
+    } else {
+      status = 'expired';
+      note = 'Stored X credentials have expired and no refresh token is stored. Please reconnect.';
+    }
+
     return {
       clientConfigured,
-      accountConnected: !isExpired,
-      connected: !isExpired,
+      accountConnected: !isExpired || hasRefreshToken,
+      connected: !isExpired || hasRefreshToken,
       connectedAccount: username ? `@${username}` : accountName,
       accountName,
       username,
       userId: creds.userId || null,
       displayName: accountName,
-      status: isExpired ? 'expired' : 'connected',
+      status,
       grantedScopes: creds.scopes || DEFAULT_X_SCOPES,
       scopes: creds.scopes || DEFAULT_X_SCOPES,
       storageBackend,
-      note: isExpired
-        ? 'Stored X credentials have expired. Please reconnect.'
-        : `Connected to X as @${username || accountName}.`,
+      note,
       configSource,
     };
   }

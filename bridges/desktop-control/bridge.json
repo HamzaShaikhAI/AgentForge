@@ -1,0 +1,206 @@
+{
+  "schema": "1.0",
+  "name": "desktop-control",
+  "displayName": "Desktop & Computer Control Bridge",
+  "version": "1.1.0",
+  "description": "Full OS-level desktop automation: high-DPI screen capture, scan-code mouse/keyboard control for apps and games, window & process management, app/URL launching, and gated system power control.",
+  "category": "development",
+  "capabilities": [
+    {
+      "action": "take-screenshot",
+      "description": "Capture high-DPI desktop screenshot with cursor coordinates and active window info (PNG base64 and saved path).",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "get-screen-size",
+      "description": "Retrieve primary and virtual monitor dimensions, cursor coordinates, and desktop accessibility status.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "mouse-move",
+      "description": "Move mouse cursor to target coordinates (x, y) with optional smooth movement interpolation.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "mouse-move-relative",
+      "description": "Move mouse cursor relatively by (dx, dy) counts via SendInput for 3D games and camera look.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "mouse-click",
+      "description": "Click mouse at specified coordinates (left, right, middle, double-click) with optional holdMs.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "mouse-drag",
+      "description": "Drag mouse from source coordinates to destination coordinates.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "mouse-scroll",
+      "description": "Scroll mouse wheel up or down by specified amount.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "keyboard-type",
+      "description": "Type text string into currently active window using Unicode keystrokes.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "keyboard-press",
+      "description": "Press a specific key with modifiers, holdMs duration, and optional DirectInput scanCodeMode for games.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "keyboard-shortcut",
+      "description": "Execute keyboard shortcut combo (e.g. ctrl+c, alt+tab, win+r, ctrl+shift+esc).",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "get-active-window",
+      "description": "Inspect active foreground window title, process ID, and boundary rectangle.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "focus-window",
+      "description": "Find visible window matching title substring or hwnd and bring it to foreground.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "window-control",
+      "description": "Control an application window (focus, minimize, maximize, restore).",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "close-window",
+      "description": "Close an application window or terminate a process by PID.",
+      "permissionLevel": "destructive",
+      "sideEffects": true
+    },
+    {
+      "action": "list-windows",
+      "description": "Enumerate all visible top-level application windows on the desktop.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "list-processes",
+      "description": "Enumerate running desktop applications, browsers, games, and processes.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "launch-app",
+      "description": "Launch any desktop application, executable, Start Menu shortcut, or game launcher/Steam URI.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "open-url",
+      "description": "Open a URL in Chrome, Edge, or default browser (supports newWindow, appMode, remoteDebuggingPort).",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "power-action",
+      "description": "Execute system power control (lock, sleep, hibernate, restart, shutdown, cancel-shutdown).",
+      "permissionLevel": "destructive",
+      "sideEffects": true
+    },
+    {
+      "action": "overlay-show",
+      "description": "Show or update the persistent click-through desktop HUD overlay (status pill, border, click reticle).",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "overlay-update",
+      "description": "Update live phase or 'Thinking...' status displayed in the desktop HUD overlay.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "overlay-hide",
+      "description": "Hide and close the persistent desktop HUD overlay.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "overlay-status",
+      "description": "Check whether the desktop HUD overlay daemon is active and inspect current status.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "wait",
+      "description": "Pause specified milliseconds between steps.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "batch-actions",
+      "description": "Run multiple desktop/app/click/type steps in one sub-second call with targetWindow lock and live HUD trail.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    }
+  ],
+  "integrations": [
+    {
+      "name": "desktop-engine",
+      "check": {
+        "type": "command",
+        "value": "python --version"
+      },
+      "required": true,
+      "setupInstructions": "Python 3 on PATH runs scripts/desktop_engine.py for native Win32 desktop automation."
+    }
+  ],
+  "auth": [],
+  "permissions": [
+    {
+      "actions": "take-screenshot|get-screen-size|get-active-window|list-windows|list-processes|overlay-status|wait",
+      "level": "read",
+      "requiresApproval": false
+    },
+    {
+      "actions": "mouse-move|mouse-move-relative|mouse-scroll|focus-window|window-control|overlay-show|overlay-update|overlay-hide",
+      "level": "local-write",
+      "requiresApproval": false
+    },
+    {
+      "actions": "mouse-click|mouse-drag|keyboard-type|keyboard-press|keyboard-shortcut|launch-app|open-url|batch-actions",
+      "level": "external-write",
+      "requiresApproval": true,
+      "approvalReason": "Controlling mouse clicks, keyboard input, or launching apps/URLs affects active desktop software."
+    },
+    {
+      "actions": "close-window|power-action",
+      "level": "destructive",
+      "requiresApproval": true,
+      "approvalReason": "Closing windows/processes or triggering shutdown/restart/sleep cannot be undone without user confirmation."
+    }
+  ],
+  "tags": [
+    "desktop-control",
+    "computer-use",
+    "screen-capture",
+    "mouse-control",
+    "keyboard-control",
+    "gaming",
+    "os-automation",
+    "antigravity"
+  ]
+}

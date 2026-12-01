@@ -18,6 +18,8 @@ import { redactObject } from '../auth/redact.js';
 import { BridgeBuilder } from '../builder/index.js';
 import { NorthwestAdapter } from '../adapters/northwest.js';
 import { GoogleFlowAdapter } from '../adapters/google-flow.js';
+import { DesktopControlAdapter } from '../adapters/desktop-control.js';
+import { getDefaultAccountManager } from '../auth/account-manager.js';
 import { registerAdaptersWithExecutor } from '../adapters/index.js';
 
 export const DEFAULT_PORT = 9470;
@@ -145,6 +147,8 @@ export function createManagerServer(
 
   const northwestAdapter = new NorthwestAdapter();
   const flowAdapter = new GoogleFlowAdapter();
+  const accountManager = getDefaultAccountManager();
+  const desktopAdapter = new DesktopControlAdapter();
 
   // Register starter / predefined workflows
   const PREDEFINED_WORKFLOWS: WorkflowDefinition[] = [
@@ -939,9 +943,60 @@ export function createManagerServer(
       return;
     }
 
+    // POST /api/auth/youtube/start-upload - Start interactive YouTube OAuth and immediately return auth URL
+    if (req.method === 'POST' && url.pathname === '/api/auth/youtube/start-upload') {
+      try {
+        googleOAuth.cancelActiveAuth();
+        const currentStatus = await googleOAuth.getStatus();
+        if (currentStatus.onboardingState === 'Not configured') {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            success: false,
+            error: 'not_configured',
+            message: 'Google OAuth client is unconfigured. Configure credentials in Developer Mode.',
+          }));
+          return;
+        }
+
+        let promptUrl = '';
+        const authPromise = googleOAuth.authenticateInteractive({
+          scopes: YOUTUBE_PUBLISH_SCOPES,
+          timeoutMs: 180000,
+          onPromptUrl: (url) => {
+            promptUrl = url;
+          },
+        });
+
+        for (let i = 0; i < 30; i++) {
+          if (promptUrl) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+
+        if (!promptUrl) {
+          throw new Error('Failed to generate Google OAuth authorization URL');
+        }
+
+        authPromise.catch(() => {});
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          authUrl: promptUrl,
+        }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: false,
+          error: (err as Error).message,
+        }));
+      }
+      return;
+    }
+
     // POST /api/auth/youtube/connect-upload - Interactive Google OAuth with YouTube upload scope
     if (req.method === 'POST' && url.pathname === '/api/auth/youtube/connect-upload') {
       try {
+        googleOAuth.cancelActiveAuth();
         const currentStatus = await googleOAuth.getStatus();
         if (currentStatus.onboardingState === 'Not configured') {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1295,6 +1350,168 @@ export function createManagerServer(
           success: false,
           error: (err as Error).message,
         }));
+      }
+      return;
+    }
+
+    // ─── Multi-Account Management API ───────────────────────────────────────
+    // GET /api/accounts - List all connected accounts and provider summaries
+    if (req.method === 'GET' && url.pathname === '/api/accounts') {
+      try {
+        const summary = await accountManager.getSummary();
+        const allAccounts = await accountManager.listAccounts();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          totalAccounts: allAccounts.length,
+          summary,
+          accounts: allAccounts.map(a => redactObject(a)),
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // GET /api/accounts/:provider - List accounts for specific provider
+    const accProviderMatch = url.pathname.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)$/);
+    if (req.method === 'GET' && accProviderMatch) {
+      try {
+        const provider = accProviderMatch[1];
+        const accounts = await accountManager.listAccounts(provider);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          provider,
+          accounts: accounts.map(a => redactObject(a)),
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // POST /api/accounts/:provider/switch - Switch active default account
+    const accSwitchMatch = url.pathname.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)\/switch$/);
+    if (req.method === 'POST' && accSwitchMatch) {
+      try {
+        const provider = accSwitchMatch[1];
+        const bodyStr = await readRequestBody(req);
+        const body = JSON.parse(bodyStr || '{}');
+        if (!body.accountId) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'accountId is required' }));
+          return;
+        }
+        const ok = await accountManager.setDefaultAccount(provider, body.accountId);
+        res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: ok,
+          provider,
+          activeAccountId: body.accountId,
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // POST /api/accounts/:provider/label - Rename/label account
+    const accLabelMatch = url.pathname.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)\/label$/);
+    if (req.method === 'POST' && accLabelMatch) {
+      try {
+        const provider = accLabelMatch[1];
+        const bodyStr = await readRequestBody(req);
+        const body = JSON.parse(bodyStr || '{}');
+        if (!body.accountId || !body.label) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'accountId and label are required' }));
+          return;
+        }
+        const ok = await accountManager.renameAccount(provider, body.accountId, body.label);
+        res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: ok,
+          provider,
+          accountId: body.accountId,
+          label: body.label,
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // DELETE /api/accounts/:provider/:accountId - Delete account
+    const accDeleteMatch = url.pathname.match(/^\/api\/accounts\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)$/);
+    if (req.method === 'DELETE' && accDeleteMatch) {
+      try {
+        const provider = accDeleteMatch[1];
+        const accountId = accDeleteMatch[2];
+        const ok = await accountManager.removeAccount(provider, accountId);
+        res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          success: ok,
+          provider,
+          accountId,
+        }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // ─── Desktop & Computer Control API ─────────────────────────────────────
+    // GET /api/desktop/info - Retrieve active screen dimensions & cursor position
+    if (req.method === 'GET' && url.pathname === '/api/desktop/info') {
+      try {
+        const info = (await desktopAdapter.execute('get-screen-size', {})) as any;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, info }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // POST /api/desktop/screenshot - Take screen capture
+    if (req.method === 'POST' && url.pathname === '/api/desktop/screenshot') {
+      try {
+        const bodyStr = await readRequestBody(req);
+        let body: any = {};
+        try { if (bodyStr) body = JSON.parse(bodyStr); } catch {}
+        const screenshot = (await desktopAdapter.execute('take-screenshot', body)) as any;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, screenshot }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
+      }
+      return;
+    }
+
+    // POST /api/desktop/action - Execute arbitrary desktop action (mouse, keyboard, window)
+    if (req.method === 'POST' && url.pathname === '/api/desktop/action') {
+      try {
+        const bodyStr = await readRequestBody(req);
+        const body = JSON.parse(bodyStr || '{}');
+        if (!body.action) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error: 'action parameter is required' }));
+          return;
+        }
+        const result = await desktopAdapter.execute(body.action, body.inputs || {});
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, action: body.action, result }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error: (err as Error).message }));
       }
       return;
     }
@@ -2500,8 +2717,9 @@ export function createManagerServer(
     // SPA fallback: navigation routes without file extensions serve the React app's index.html
     // This enables client-side routing for /dashboard, /catalog, /workflows, etc.
     const isLegacy = url.searchParams.get('legacy') === 'true';
+    const isIndex = url.pathname === '/' || url.pathname === '/index.html';
     const hasExtension = extname(url.pathname) !== '';
-    if (!isLegacy && !hasExtension) {
+    if (!isLegacy && (!hasExtension || isIndex)) {
       try {
         const modernIndexPath = join(MANAGER_NEW_DIR, 'index.html');
         const content = await readFile(modernIndexPath);

@@ -672,6 +672,79 @@ const TUTORIALS: Tutorial[] = [
     testCommand: 'node -e "console.log(\'Notion Bridge Active\')"',
     configPath: '/catalog',
   },
+  {
+    id: 'multi-account',
+    title: 'Multi-Account Manager & Switching',
+    serviceName: 'AgentForge Enterprise Multi-Account Engine',
+    category: 'cloud',
+    difficulty: 'Zero Config',
+    difficultyColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    description: 'Connect and label multiple accounts (personal, agency, corporate) for Google, LinkedIn, X, and Google Flow with seamless dynamic switching.',
+    iconBg: 'bg-violet-500/10',
+    iconColor: 'text-violet-400',
+    icon: 'Layers',
+    prerequisites: ['One or more connected services (Google, LinkedIn, X, etc.)'],
+    steps: [
+      {
+        title: 'Step 1: View all connected accounts',
+        description: 'Run "npm run cli accounts list" or view accounts in the Manager dashboard to see all active and secondary accounts.',
+        codeSnippet: 'npm run cli accounts list',
+      },
+      {
+        title: 'Step 2: Switch active default account',
+        description: 'Switch active default account on the fly with "npm run cli accounts switch <provider> <accountId>" or via the Web Manager UI.',
+        codeSnippet: 'npm run cli accounts switch google work',
+      },
+      {
+        title: 'Step 3: Label or tag your account',
+        description: 'Give friendly labels like "Acme Agency Channel" or "Personal Dev Workspace" using "npm run cli accounts label".',
+        codeSnippet: 'npm run cli accounts label google work "Acme Agency Channel"',
+      },
+      {
+        title: 'Step 4: Route via Antigravity AGY_ACCOUNT',
+        description: 'Antigravity can target specific accounts dynamically by setting the AGY_ACCOUNT environment prefix or passing inputs.accountId in workflow steps.',
+      },
+    ],
+    testCommand: 'npm run cli accounts list',
+    configPath: '/security',
+  },
+  {
+    id: 'desktop-control',
+    title: 'Desktop Screen, Mouse & Keyboard Control',
+    serviceName: 'Antigravity Computer & Desktop Automation Bridge',
+    category: 'dev',
+    difficulty: 'Zero Config',
+    difficultyColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+    description: 'Empower Google Antigravity with full OS-level control: capture screens, move mouse cursor, click elements, type text, and focus windows.',
+    iconBg: 'bg-cyan-500/10',
+    iconColor: 'text-cyan-400',
+    icon: 'Terminal',
+    prerequisites: ['Windows OS desktop session'],
+    steps: [
+      {
+        title: 'Step 1: Check screen resolution & cursor position',
+        description: 'Inspect your active monitor bounds, virtual desktop, and cursor coordinates with "npm run cli desktop info".',
+        codeSnippet: 'npm run cli desktop info',
+      },
+      {
+        title: 'Step 2: Capture desktop screenshot',
+        description: 'Take high-resolution screen capture for multimodal AI visual inspection. Automatically saved to git-ignored downloads/ folder.',
+        codeSnippet: 'npm run cli desktop screenshot',
+      },
+      {
+        title: 'Step 3: Control mouse and cursor',
+        description: 'Move mouse cursor or click anywhere on the screen: "npm run cli desktop move 500 400" or "npm run cli desktop click 500 400".',
+        codeSnippet: 'npm run cli desktop move 500 400',
+      },
+      {
+        title: 'Step 4: Type text & execute keyboard shortcuts',
+        description: 'Simulate natural human keyboard input and shortcut combinations (ctrl+c, alt+tab, win+r).',
+        codeSnippet: 'npm run cli desktop type "Hello Antigravity!" --enter',
+      },
+    ],
+    testCommand: 'npm run cli desktop info',
+    configPath: '/catalog',
+  },
 ];
 
 export function Tutorials() {

@@ -12,6 +12,7 @@
     "dist",
     "manager/index.html",
     "bridges",
+    "scripts",
     "rules",
     "skills",
     "plugin.json",

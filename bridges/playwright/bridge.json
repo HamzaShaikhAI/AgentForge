@@ -2,10 +2,16 @@
   "schema": "1.0",
   "name": "playwright",
   "displayName": "Playwright Browser Automation",
-  "version": "1.0.0",
-  "description": "Cross-browser end-to-end automation, visual testing, web scraping, and accessibility inspection powered by Microsoft Playwright.",
+  "version": "2.0.0",
+  "description": "Real Chromium & Edge browser automation via Chrome DevTools Protocol (CDP): launch or attach to Chrome, navigate, click, type, capture screenshots/PDFs, inspect accessibility, and manage tabs.",
   "category": "development",
   "capabilities": [
+    {
+      "action": "launch-browser",
+      "description": "Launch Chrome/Edge (headed or headless) or attach to an existing browser via cdpUrl.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
     {
       "action": "navigate",
       "description": "Navigate active browser page to a target URL with configurable wait condition.",
@@ -14,43 +20,73 @@
     },
     {
       "action": "click",
-      "description": "Click an element matching selector or text.",
+      "description": "Click an element matching CSS selector or visible text.",
       "permissionLevel": "external-write",
       "sideEffects": true
     },
     {
       "action": "fill",
-      "description": "Type text into an input field or textarea.",
+      "description": "Type text into an input field, textarea, or contenteditable element.",
       "permissionLevel": "external-write",
       "sideEffects": true
     },
     {
+      "action": "press-key",
+      "description": "Send keyboard key press (Enter, Tab, Escape, Arrow keys) to the active page.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
+    },
+    {
+      "action": "wait-for",
+      "description": "Wait for a CSS selector or visible text to appear on the page.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
       "action": "evaluate",
-      "description": "Evaluate arbitrary JavaScript expression in page context.",
+      "description": "Evaluate JavaScript expression in live page context.",
       "permissionLevel": "read",
       "sideEffects": false
     },
     {
       "action": "screenshot",
-      "description": "Capture page or element screenshot.",
+      "description": "Capture real PNG screenshot of current page or viewport.",
       "permissionLevel": "read",
       "sideEffects": false
     },
     {
       "action": "pdf",
-      "description": "Render current page as PDF document.",
+      "description": "Render current page as real PDF document.",
       "permissionLevel": "read",
       "sideEffects": false
     },
     {
       "action": "get-content",
-      "description": "Extract plain text or HTML content from page or element.",
+      "description": "Extract live HTML and plain text content from page or element.",
       "permissionLevel": "read",
       "sideEffects": false
     },
     {
       "action": "inspect-accessibility",
-      "description": "Extract full accessibility ARIA tree snapshot for a11y auditing.",
+      "description": "Extract full accessibility ARIA tree snapshot from live browser page.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "list-tabs",
+      "description": "List open browser tabs in the connected Chromium/Edge instance.",
+      "permissionLevel": "read",
+      "sideEffects": false
+    },
+    {
+      "action": "new-tab",
+      "description": "Open a new browser tab and switch focus to it.",
+      "permissionLevel": "local-write",
+      "sideEffects": true
+    },
+    {
+      "action": "switch-tab",
+      "description": "Switch active CDP connection to another open tab.",
       "permissionLevel": "read",
       "sideEffects": false
     },
@@ -59,6 +95,12 @@
       "description": "Execute Playwright end-to-end test specification script.",
       "permissionLevel": "read",
       "sideEffects": false
+    },
+    {
+      "action": "batch-actions",
+      "description": "Run a multi-step browser sequence (launch-browser, navigate, fill, click, press-key, screenshot) in one sub-second CDP call.",
+      "permissionLevel": "external-write",
+      "sideEffects": true
     },
     {
       "action": "close-browser",
@@ -71,14 +113,20 @@
   "integrations": [],
   "permissions": [
     {
-      "actions": "navigate|evaluate|screenshot|pdf|get-content|inspect-accessibility|run-e2e-suite|close-browser",
+      "actions": "navigate|wait-for|evaluate|screenshot|pdf|get-content|inspect-accessibility|list-tabs|switch-tab|run-e2e-suite|close-browser",
       "level": "read",
       "requiresApproval": false
     },
     {
-      "actions": "click|fill",
-      "level": "external-write",
+      "actions": "launch-browser|new-tab",
+      "level": "local-write",
       "requiresApproval": false
+    },
+    {
+      "actions": "click|fill|press-key|batch-actions",
+      "level": "external-write",
+      "requiresApproval": true,
+      "approvalReason": "Browser clicks, form typing, keystrokes, and multi-step macros interact with external web applications."
     }
   ]
 }

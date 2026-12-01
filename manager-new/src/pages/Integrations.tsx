@@ -577,6 +577,9 @@ function Domains() {
 }
 
 function AuthProviders() {
+  const queryClient = useQueryClient();
+  const [connectingService, setConnectingService] = useState<string | null>(null);
+
   const { data: googleAuth } = useQuery({
     queryKey: ['auth', 'google'],
     queryFn: () => api.get<any>('/api/auth/google/status').catch(() => ({})),
@@ -591,6 +594,82 @@ function AuthProviders() {
     queryKey: ['auth', 'x'],
     queryFn: () => api.get<any>('/api/auth/x/status').catch(() => ({})),
   });
+
+  const handleConnectService = async (service: string) => {
+    setConnectingService(service);
+    try {
+      if (service === 'youtube') {
+        toast.info('Starting YouTube authorization...');
+        const res = await api.post<{ success: boolean; authUrl?: string; error?: string }>('/api/auth/youtube/start-upload');
+        if (res.authUrl) {
+          const win = window.open(res.authUrl, '_blank');
+          if (!win) {
+            window.location.href = res.authUrl;
+            return;
+          }
+          toast.info('Google sign-in window opened. Complete sign-in in the new tab.');
+
+          const interval = setInterval(async () => {
+            try {
+              const status = await api.get<any>('/api/auth/google/status');
+              if (status?.accountConnected) {
+                clearInterval(interval);
+                setConnectingService(null);
+                toast.success(`Connected to Google as ${status.connectedAccount}!`);
+                queryClient.invalidateQueries({ queryKey: ['auth', 'google'] });
+              }
+            } catch {}
+          }, 1500);
+
+          setTimeout(() => {
+            clearInterval(interval);
+            setConnectingService(null);
+          }, 180000);
+          return;
+        } else {
+          await api.post('/api/auth/youtube/connect-upload');
+          toast.success('YouTube & Google account connected successfully!');
+          queryClient.invalidateQueries({ queryKey: ['auth', 'google'] });
+        }
+      } else if (service === 'linkedin') {
+        toast.info('Opening LinkedIn sign-in window in your browser...');
+        await api.post('/api/auth/linkedin/connect');
+        toast.success('LinkedIn account connected successfully!');
+        queryClient.invalidateQueries({ queryKey: ['auth', 'linkedin'] });
+      } else if (service === 'x') {
+        toast.info('Opening X sign-in window in your browser...');
+        await api.post('/api/auth/x/connect');
+        toast.success('X account connected successfully!');
+        queryClient.invalidateQueries({ queryKey: ['auth', 'x'] });
+      } else {
+        toast.info(`${service} is active and configured.`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to connect ${service}`);
+    } finally {
+      setConnectingService(null);
+    }
+  };
+
+  const handleDisconnectService = async (service: string) => {
+    try {
+      if (service === 'youtube') {
+        await api.post('/api/auth/google/logout');
+        toast.success('Google account disconnected.');
+        queryClient.invalidateQueries({ queryKey: ['auth', 'google'] });
+      } else if (service === 'linkedin') {
+        await api.post('/api/auth/linkedin/logout');
+        toast.success('LinkedIn account disconnected.');
+        queryClient.invalidateQueries({ queryKey: ['auth', 'linkedin'] });
+      } else if (service === 'x') {
+        await api.post('/api/auth/x/logout');
+        toast.success('X account disconnected.');
+        queryClient.invalidateQueries({ queryKey: ['auth', 'x'] });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to disconnect ${service}`);
+    }
+  };
 
   const accounts = [
     {
@@ -784,11 +863,35 @@ function AuthProviders() {
 
               <div className="flex items-center justify-between gap-3 pt-3 border-t border-hairline">
                 <span className="text-tiny text-muted font-mono">
-                  {acc.isConnected ? 'âœ“ Ready for Workflows' : 'Ready to link'}
+                  {acc.isConnected ? '✓ Ready for Workflows' : 'Ready to link'}
                 </span>
-                <button className={cn('btn btn-sm', acc.isConnected ? 'btn-outline' : 'btn-primary')}>
-                  {acc.isConnected ? 'Re-authorize' : `Connect ${acc.name.split(' ')[0]}`}
-                </button>
+                <div className="flex items-center gap-2">
+                  {acc.isConnected && ['youtube', 'linkedin', 'x'].includes(acc.service) && (
+                    <button
+                      onClick={() => handleDisconnectService(acc.service)}
+                      className="btn btn-sm btn-outline text-danger-500 hover:text-danger-600 border-danger-500/30 text-xs px-2"
+                      title="Disconnect account"
+                    >
+                      Disconnect
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleConnectService(acc.service)}
+                    disabled={connectingService === acc.service}
+                    className={cn('btn btn-sm', acc.isConnected ? 'btn-outline' : 'btn-primary')}
+                  >
+                    {connectingService === acc.service ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-3.5 h-3.5 border-2 border-white/60 border-t-transparent rounded-full animate-spin" />
+                        Connecting...
+                      </span>
+                    ) : acc.isConnected ? (
+                      'Re-authorize'
+                    ) : (
+                      `Connect ${acc.name.split(' ')[0]}`
+                    )}
+                  </button>
+                </div>
               </div>
             </article>
           );
